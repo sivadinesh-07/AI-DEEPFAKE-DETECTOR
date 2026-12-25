@@ -35,12 +35,36 @@ def _normalize_suspicious_frames(frames: list, prediction: str | None) -> tuple[
 
     return frame_list, []
 
-from backend.app.utils.paths import UPLOADS_DIR
+from backend.app.utils.paths import RESULTS_DIR, UPLOADS_DIR
 UPLOAD_DIR = str(UPLOADS_DIR)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024  # 250 MB
+
+
+@router.post("/single-frame")
+async def analyze_single_frame_route(file: UploadFile = File(...)):
+    import cv2
+    import numpy as np
+
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported image format '{ext}'.")
+
+    raw = await file.read()
+    if not raw or len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Image must be non-empty and under 25MB.")
+
+    bgr = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if bgr is None or bgr.size == 0:
+        raise HTTPException(status_code=400, detail="Could not decode image file.")
+
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_id = uuid.uuid4().hex[:8].upper()
+    pipeline = ForensicJobQueue().get_pipeline()
+    return pipeline.analyze_single_frame(rgb, frame_id=frame_id, output_dir=str(RESULTS_DIR))
 
 @router.post("/upload")
 async def upload_video(

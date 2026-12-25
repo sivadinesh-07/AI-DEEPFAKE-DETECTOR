@@ -1,11 +1,14 @@
 services:
   - type: web
-    name: neural-forensics-backend
+    name: neural-forensics-app
     runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: standard # Standard or higher recommended for PyTorch CPU inference (2GB+ RAM)
+    plan: standard # 2GB+ RAM recommended for PyTorch CPU inference
     healthCheckPath: /api/v1/health
     envVars:
       - key: PYTHONUNBUFFERED
         value: "1"
-
+      - key: OMP_NUM_THREADS
+        value: "4"
+      - key: MKL_NUM_THREADS
+        value: "4"

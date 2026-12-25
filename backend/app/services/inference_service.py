@@ -23,6 +23,7 @@ from backend.app.preprocessing.face_alignment import FaceAligner
 from backend.app.preprocessing.face_tracker import ByteTrackFaceTracker, FaceTrack, SceneCutDetector
 from backend.app.preprocessing.audio_processor import AudioProcessor
 from backend.app.features.mediapipe_features import MediaPipeFeatureExtractor
+from backend.app.features.pixel_forensics import PixelForensicAnalyzer
 from backend.app.features.spectral_features import SpectralAnalyzer
 from backend.app.models.spatial_model import SpatialSpectralModel
 from backend.app.models.temporal_model import BiLSTMTemporalModel
@@ -137,6 +138,7 @@ class ForensicInferencePipeline:
             raise ValueError("aligned_faces must not be empty.")
 
         spectral_list = [SpectralAnalyzer.extract_spectral_features(face) for face in aligned_faces]
+        pixel_list = [PixelForensicAnalyzer.extract_pixel_features(face) for face in aligned_faces]
         behavior_list = [
             MediaPipeFeatureExtractor.extract_frame_behavior(lms, iris)
             for lms, iris in zip(landmark_seq, iris_seq)
@@ -144,6 +146,7 @@ class ForensicInferencePipeline:
 
         faces_arr = np.stack(aligned_faces, axis=0)
         spec_arr = np.stack(spectral_list, axis=0)
+        pixel_arr = np.stack(pixel_list, axis=0)
         beh_arr = np.stack(behavior_list, axis=0)
 
         faces_t = torch.from_numpy(faces_arr).float().permute(0, 3, 1, 2).to(self.device) / 255.0
@@ -164,6 +167,7 @@ class ForensicInferencePipeline:
             "faces_t": faces_t,
             "spec_t": spec_t,
             "spectral_arr": spec_arr,
+            "pixel_arr": pixel_arr,
         }
 
     def score_sequence(
@@ -179,6 +183,7 @@ class ForensicInferencePipeline:
         audio_emb: Optional[torch.Tensor] = None,
         has_audio: bool = False,
         audio_duration: float = 0.0,
+        pixel_arr: Optional[np.ndarray] = None,
     ) -> Dict[str, Any]:
         """
         Shared sequence scoring logic across uploaded video tracks and live webcam windows.
@@ -257,6 +262,7 @@ class ForensicInferencePipeline:
         mar_velocity = float(np.mean(np.abs(np.diff(mar_seq)))) if len(mar_seq) > 1 else 0.0
         gaze_var = float(np.var(gaze_seq))
         gaze_step = float(np.mean(np.abs(np.diff(gaze_seq)))) if len(gaze_seq) > 1 else 0.0
+        has_a_vis_slot = 0.0 if (self.ensemble and "visual_meta_model" in self.ensemble) else (1.0 if has_audio_flag else 0.0)
         has_a_float = 1.0 if has_audio_flag else 0.0
 
         phys_bio = np.array([
@@ -265,8 +271,8 @@ class ForensicInferencePipeline:
             ear_mean, ear_var,
             mar_mean, mar_var, mar_velocity,
             gaze_var, gaze_step,
-            has_a_float,
-        ])
+            has_a_vis_slot,
+        ], dtype=np.float32)
 
         vis_vec = np.concatenate([
             temp_m[:512],
@@ -276,6 +282,7 @@ class ForensicInferencePipeline:
             phys_bio,
         ])
         aud_vec = feat_a.squeeze(0).detach().cpu().numpy()
+        tm_frame_anom_np = tm_frame_anom.squeeze(0).detach().cpu().numpy()
 
         if self.ensemble is not None:
             p_vis = float(self.ensemble["visual_model"].predict_proba([vis_vec])[0, 1])
@@ -286,7 +293,48 @@ class ForensicInferencePipeline:
                 p_aud = 0.0
                 audio_score = 0.04
 
-            if "meta_model" in self.ensemble and "meta_scaler" in self.ensemble:
+            if "visual_meta_model" in self.ensemble and "visual_meta_scaler" in self.ensemble:
+                if pixel_arr is not None and len(pixel_arr) > 0:
+                    pix_m = np.mean(pixel_arr, axis=0)
+                    pix_s = np.std(pixel_arr, axis=0)
+                else:
+                    pix_m = np.zeros(PixelForensicAnalyzer.FEATURE_DIM, dtype=np.float32)
+                    pix_s = np.zeros(PixelForensicAnalyzer.FEATURE_DIM, dtype=np.float32)
+
+                pix_vec = np.concatenate([spectral_emb, pix_m, pix_s, f_bio_np])
+                p_pix = float(self.ensemble["pixel_model"].predict_proba([pix_vec])[0, 1])
+                sp_mean = float(np.mean(frame_spatial_probs))
+                sp_p75 = float(np.percentile(frame_spatial_probs, 75))
+                sp_std = float(np.std(frame_spatial_probs))
+                tm_max = float(np.max(tm_frame_anom_np)) if len(tm_frame_anom_np) > 0 else float(temporal_score)
+
+                v_meta = np.array([[
+                    sp_mean,
+                    sp_p75,
+                    sp_std,
+                    spatial_score,
+                    temporal_score,
+                    tm_max,
+                    p_vis,
+                    p_pix,
+                ]], dtype=np.float32)
+                v_meta_s = self.ensemble["visual_meta_scaler"].transform(v_meta)
+                p_vis_cal = float(self.ensemble["visual_meta_model"].predict_proba(v_meta_s)[0, 1])
+
+                if has_audio_flag and audio_duration >= 0.5:
+                    if p_aud >= 0.45:
+                        prob_fake = 1.0 - (1.0 - p_vis_cal) * (1.0 - p_aud)
+                    else:
+                        prob_fake = 0.85 * p_vis_cal + 0.15 * p_aud
+                else:
+                    prob_fake = p_vis_cal
+
+                threshold = float(self.ensemble.get("visual_threshold", self.ensemble.get("threshold", 0.50)))
+                prob_fake = float(np.clip(prob_fake, 0.01, 0.99))
+                confidence = prob_fake if prob_fake >= threshold else (1.0 - prob_fake)
+                prediction = "FAKE" if prob_fake >= threshold else "REAL"
+                spatial_score = float(np.clip(0.55 * sp_mean + 0.45 * p_vis_cal, 0.02, 0.98))
+            elif "meta_model" in self.ensemble and "meta_scaler" in self.ensemble:
                 meta_feat = np.array([[
                     p_vis,
                     p_aud,
@@ -301,14 +349,18 @@ class ForensicInferencePipeline:
                 ]])
                 meta_feat_s = self.ensemble["meta_scaler"].transform(meta_feat)
                 prob_fake = float(self.ensemble["meta_model"].predict_proba(meta_feat_s)[0, 1])
+                threshold = float(self.ensemble.get("threshold", 0.50))
+                prob_fake = float(np.clip(prob_fake, 0.01, 0.99))
+                confidence = prob_fake if prob_fake >= threshold else (1.0 - prob_fake)
+                prediction = "FAKE" if prob_fake >= threshold else "REAL"
+                spatial_score = float(np.clip(0.70 * p_vis + 0.30 * spatial_score, 0.02, 0.98))
             else:
                 prob_fake = p_vis if not has_audio_flag else float(np.clip(0.6 * p_vis + 0.4 * p_aud, 0.02, 0.98))
-
-            threshold = float(self.ensemble.get("threshold", 0.50))
-            prob_fake = float(np.clip(prob_fake, 0.01, 0.99))
-            confidence = prob_fake if prob_fake >= threshold else (1.0 - prob_fake)
-            prediction = "FAKE" if prob_fake >= threshold else "REAL"
-            spatial_score = float(np.clip(0.70 * p_vis + 0.30 * spatial_score, 0.02, 0.98))
+                threshold = float(self.ensemble.get("threshold", 0.50))
+                prob_fake = float(np.clip(prob_fake, 0.01, 0.99))
+                confidence = prob_fake if prob_fake >= threshold else (1.0 - prob_fake)
+                prediction = "FAKE" if prob_fake >= threshold else "REAL"
+                spatial_score = float(np.clip(0.70 * p_vis + 0.30 * spatial_score, 0.02, 0.98))
         else:
             with self._inference_lock, torch.no_grad():
                 _, probs, _ = self.fusion_model(feat_v, feat_t, feat_a, feat_s, feat_f, has_audio_t)
@@ -316,8 +368,7 @@ class ForensicInferencePipeline:
                 confidence = prob_fake if prob_fake >= 0.5 else (1.0 - prob_fake)
                 prediction = "FAKE" if prob_fake >= 0.5 else "REAL"
 
-        tm_frame_anom_np = tm_frame_anom.squeeze(0).detach().cpu().numpy()
-        combined_frame_scores = 0.50 * frame_spatial_probs + 0.35 * tm_frame_anom_np + 0.15 * prob_fake
+        combined_frame_scores = 0.45 * frame_spatial_probs + 0.25 * tm_frame_anom_np + 0.30 * prob_fake
         frame_anomalies = np.clip(combined_frame_scores, 0.02, 0.98).tolist()
 
         return {
@@ -741,6 +792,7 @@ class ForensicInferencePipeline:
                 audio_emb=feat_a if use_audio_for_track else None,
                 has_audio=use_audio_for_track,
                 audio_duration=float(audio_res.get("duration", 0.0)),
+                pixel_arr=feats.get("pixel_arr"),
             )
             evaluated_candidates.append((tr, chosen_obs, seq_scores, feats))
 
@@ -881,4 +933,130 @@ class ForensicInferencePipeline:
             "tracks": track_results,
             "multi_face": multi_face_summary,
             "scene_cuts": scene_cuts,
+        }
+
+    def analyze_single_frame(
+        self,
+        image_rgb: np.ndarray,
+        frame_id: str,
+        output_dir: str = str(RESULTS_DIR),
+    ) -> Dict[str, Any]:
+        """Single-frame multi-face spatial-spectral + Grad-CAM inspection."""
+        t0 = time.perf_counter()
+        os.makedirs(os.path.join(output_dir, "frames", "single"), exist_ok=True)
+        os.makedirs(os.path.join(output_dir, "heatmaps"), exist_ok=True)
+
+        h, w = image_rgb.shape[:2]
+        detections = self.fd.detect_all_faces(image_rgb)
+        annotated = image_rgb.copy()
+        face_entries: List[Dict[str, Any]] = []
+        heatmaps: List[Dict[str, Any]] = []
+
+        if detections:
+            aligned_list = [self.fa.align_face(image_rgb, d["bbox"], d["landmarks_5pt"]) for d in detections]
+            lm_list = [d["all_landmarks_468"] for d in detections]
+            ir_list = [d["iris_landmarks"] for d in detections]
+            feats = self.extract_face_batch_features(aligned_list, lm_list, ir_list)
+
+            for idx, (det, aligned) in enumerate(zip(detections, aligned_list)):
+                face_id = idx + 1
+                sp_prob = float(feats["frame_spatial_probs"][idx])
+                spec_vec = feats["spectral_arr"][idx]
+                spec_energy = float(np.clip(np.mean(spec_vec[32:]) * 2.5, 0.02, 0.98))
+                beh = feats["feat_f_matrix"][idx].detach().cpu().numpy()
+                ear_v = float(beh[0]) if len(beh) > 0 else 0.0
+                mar_v = float(beh[4]) if len(beh) > 4 else 0.0
+
+                crop_name = f"sf_{frame_id}_face_{face_id}.jpg"
+                crop_path = os.path.join(output_dir, "frames", "single", crop_name)
+                cv2.imwrite(crop_path, cv2.cvtColor(aligned, cv2.COLOR_RGB2BGR))
+                crop_url = f"/results/frames/single/{crop_name}"
+
+                is_valid = bool(det.get("is_valid_quality", True))
+                if not is_valid:
+                    pred = "INSUFFICIENT_EVIDENCE"
+                    conf = None
+                    hm_url = None
+                    reason = "Face crop failed minimum resolution, sharpness, or framing quality checks."
+                    box_color = (245, 158, 11)
+                else:
+                    if self.ensemble is not None and "pixel_model" in self.ensemble and "pixel_arr" in feats:
+                        spatial_emb = feats["spatial_seq"][idx].detach().cpu().numpy()
+                        pix_vec = feats["pixel_arr"][idx]
+                        pix_in = np.concatenate([spatial_emb[1792:1856], pix_vec, pix_vec, beh])
+                        p_pix = float(self.ensemble["pixel_model"].predict_proba([pix_in])[0, 1])
+                        p_frame = float(np.clip(0.75 * sp_prob + 0.25 * p_pix, 0.01, 0.99))
+                    else:
+                        p_frame = sp_prob
+
+                    pred = "FAKE" if p_frame >= 0.50 else "REAL"
+                    conf = round(p_frame if pred == "FAKE" else (1.0 - p_frame), 4)
+                    reason = None
+                    box_color = (244, 63, 94) if pred == "FAKE" else (16, 185, 129)
+
+                    overlay = self.generate_gradcam_overlay(
+                        aligned,
+                        feats["faces_t"][idx:idx + 1],
+                        feats["spec_t"][idx:idx + 1],
+                    )
+                    hm_name = f"sf_{frame_id}_hm_{face_id}.jpg"
+                    hm_path = os.path.join(output_dir, "heatmaps", hm_name)
+                    cv2.imwrite(hm_path, cv2.cvtColor(overlay, cv2.COLOR_RGB2BGR))
+                    hm_url = f"/results/heatmaps/{hm_name}"
+                    heatmaps.append({
+                        "frame": face_id,
+                        "timestamp": 0.0,
+                        "anomaly_score": round(p_frame, 3),
+                        "image_url": hm_url,
+                        "track_id": face_id,
+                    })
+
+                x1, y1, x2, y2 = det["bbox"]
+                cv2.rectangle(annotated, (x1, y1), (x2, y2), box_color, 2)
+                cv2.putText(
+                    annotated,
+                    f"#{face_id} {pred}",
+                    (x1, max(16, y1 - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55,
+                    box_color,
+                    2,
+                )
+
+                face_entries.append({
+                    "face_id": face_id,
+                    "bbox": [int(v) for v in det["bbox"]],
+                    "prediction": pred,
+                    "confidence": conf,
+                    "spatial_score": round(sp_prob, 3),
+                    "spectral_score": round(spec_energy, 3),
+                    "ear": round(ear_v, 3),
+                    "mar": round(mar_v, 3),
+                    "crop_url": crop_url,
+                    "heatmap_url": hm_url,
+                    "insufficient_reason": reason,
+                })
+
+        ann_name = f"sf_{frame_id}_annotated.jpg"
+        ann_path = os.path.join(output_dir, "frames", "single", ann_name)
+        cv2.imwrite(ann_path, cv2.cvtColor(annotated, cv2.COLOR_RGB2BGR))
+
+        valid_preds = [f["prediction"] for f in face_entries if f["prediction"] != "INSUFFICIENT_EVIDENCE"]
+        if not valid_preds:
+            overall_pred = "INSUFFICIENT_EVIDENCE"
+        elif "FAKE" in valid_preds:
+            overall_pred = "FAKE"
+        else:
+            overall_pred = "REAL"
+
+        return {
+            "frame_id": frame_id,
+            "num_faces_detected": len(face_entries),
+            "resolution": f"{w}x{h}",
+            "processing_time_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "prediction": overall_pred,
+            "temporal_note": "Single-frame analysis evaluates spatial, spectral, and pixel evidence only; Bi-LSTM temporal modeling requires multi-frame video or live feed.",
+            "annotated_image_url": f"/results/frames/single/{ann_name}",
+            "faces": face_entries,
+            "heatmaps": heatmaps,
         }

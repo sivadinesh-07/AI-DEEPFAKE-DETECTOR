@@ -473,6 +473,7 @@ class WebcamSession:
             faces_t_batch = feats["faces_t"].detach().cpu()
             spec_t_batch = feats["spec_t"].detach().cpu()
             sp_probs = feats["frame_spatial_probs"]
+            pixel_batch = feats.get("pixel_arr")
 
             self.feature_frames += 1
             self._feature_perf.append(time.perf_counter())
@@ -490,6 +491,7 @@ class WebcamSession:
                     "feat_f": feat_f_batch[idx],
                     "face_t": faces_t_batch[idx:idx + 1],
                     "spec_t": spec_t_batch[idx:idx + 1],
+                    "pixel_feat": pixel_batch[idx] if pixel_batch is not None else None,
                     "spatial_prob": float(sp_probs[idx]),
                     "quality_score": det.get("quality_score", 0.0),
                     "is_valid": True,
@@ -516,6 +518,8 @@ class WebcamSession:
             iris_seq = [s["iris_landmarks"] for s in buf_list]
             timestamps = [s["timestamp"] for s in buf_list]
             sp_prob_arr = np.array([s["spatial_prob"] for s in buf_list], dtype=np.float32)
+            pix_samples = [s.get("pixel_feat") for s in buf_list]
+            pixel_arr = np.stack(pix_samples, axis=0) if all(p is not None for p in pix_samples) else None
 
             seq_scores = self.pipeline.score_sequence(
                 spatial_seq=spatial_seq,
@@ -529,6 +533,7 @@ class WebcamSession:
                 audio_emb=None,
                 has_audio=False,
                 audio_duration=0.0,
+                **({"pixel_arr": pixel_arr} if pixel_arr is not None else {}),
             )
 
             latest_anom = float(seq_scores["frame_anomalies"][-1])

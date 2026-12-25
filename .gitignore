@@ -8,12 +8,15 @@ venv/
 env/
 ENV/
 
-# PyTorch Checkpoints & Large Data
+# PyTorch Checkpoints & Runtime Artifacts
 data/features/*.pt
+data/forensics.db*
 backend/uploads/*
 !backend/uploads/.gitkeep
 backend/results/heatmaps/*
 !backend/results/heatmaps/.gitkeep
+backend/results/frames/*
+backend/results/webcam/*
 reports/*.pdf
 dataset/
 

@@ -537,3 +537,36 @@ def test_uploaded_video_api_compatibility_with_isolated_db(tmp_path, monkeypatch
         app.dependency_overrides.clear()
         jq.pipeline = orig_pipeline
         test_engine.dispose()
+
+
+def test_suspicious_frames_normalization_and_api_404_routes():
+    from fastapi.testclient import TestClient
+    import backend.app.services.job_queue as jq_mod
+    from backend.app.main import app
+    from backend.app.api.routes_analysis import _normalize_suspicious_frames
+
+    legacy_frames = [
+        {"frame": 0, "timestamp": 0.0, "anomaly_score": 0.31, "is_suspicious": False, "status": "Normal", "heatmap_url": None},
+        {"frame": 12, "timestamp": 0.5, "anomaly_score": 0.34, "is_suspicious": False, "status": "Normal", "heatmap_url": "/results/heatmaps/h12.jpg"},
+        {"frame": 24, "timestamp": 1.0, "anomaly_score": 0.33, "is_suspicious": False, "status": "Normal", "heatmap_url": "/results/heatmaps/h24.jpg"},
+        {"frame": 36, "timestamp": 1.5, "anomaly_score": 0.32, "is_suspicious": False, "status": "Normal", "heatmap_url": "/results/heatmaps/h36.jpg"},
+    ]
+    all_fake, susp_fake = _normalize_suspicious_frames(legacy_frames, "FAKE")
+    assert len(susp_fake) == 3
+    assert all(f["is_suspicious"] is True and f["status"] == "Suspicious" for f in susp_fake)
+    assert {f["frame"] for f in susp_fake} == {12, 24, 36}
+    assert sum(1 for f in all_fake if f["is_suspicious"]) == 3
+
+    _, susp_real = _normalize_suspicious_frames(legacy_frames, "REAL")
+    assert susp_real == []
+
+    # Health endpoint and API 404 safety (never swallowed by SPA fallback)
+    jq = jq_mod.ForensicJobQueue()
+    orig_pipeline = jq.pipeline
+    jq.pipeline = object()
+    try:
+        with TestClient(app) as client:
+            assert client.get("/api/v1/health").status_code == 200
+            assert client.get("/api/v1/does-not-exist").status_code == 404
+    finally:
+        jq.pipeline = orig_pipeline

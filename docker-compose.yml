@@ -6,16 +6,19 @@ services:
     container_name: neural-forensics-backend
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     environment:
       - PYTHONUNBUFFERED=1
+      - OMP_NUM_THREADS=4
+      - MKL_NUM_THREADS=4
     volumes:
       - forensics_data:/app/data
       - forensics_results:/app/backend/results
       - forensics_uploads:/app/backend/uploads
+      - forensics_reports:/app/reports
 
 volumes:
   forensics_data:
   forensics_results:
   forensics_uploads:
-
+  forensics_reports:
