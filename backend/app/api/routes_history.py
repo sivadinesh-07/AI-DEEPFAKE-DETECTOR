@@ -82,6 +82,14 @@ async def delete_analysis(analysis_id: str, db: Session = Depends(get_db)):
         except Exception:
             pass
 
+    # Remove per-analysis Grad-CAM heatmaps
+    if HEATMAPS_DIR.exists():
+        for hm_file in HEATMAPS_DIR.glob(f"{record.id}_*"):
+            try:
+                hm_file.unlink()
+            except Exception:
+                pass
+
     db.delete(record)
     db.commit()
 

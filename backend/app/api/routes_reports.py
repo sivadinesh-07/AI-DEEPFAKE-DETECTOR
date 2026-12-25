@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.database.database import get_db
 from backend.app.database.models import AnalysisRecord
+from backend.app.api.routes_analysis import _normalize_suspicious_frames
 from backend.app.services.report_service import ForensicReportService
 from backend.app.utils.paths import REPORTS_DIR
 
@@ -28,6 +29,7 @@ async def download_report(analysis_id: str, db: Session = Depends(get_db)):
 
         # Generate on-demand
         pdf_out = os.path.join(str(REPORTS_DIR), f"{record.id}_report.pdf")
+        _, normalized_suspicious = _normalize_suspicious_frames(record.frames_json or [], record.prediction)
         analysis_dict = {
             "id": record.id,
             "filename": record.filename,
@@ -51,7 +53,11 @@ async def download_report(analysis_id: str, db: Session = Depends(get_db)):
                 "mean_mar": record.mean_mar or 0.0
             },
             "timeline": record.timeline_json or [],
-            "heatmaps": record.heatmaps_json or []
+            "heatmaps": record.heatmaps_json or [],
+            "suspicious_frames": normalized_suspicious,
+            "tracks": record.tracks_json or [],
+            "multi_face": record.multi_face_json or {},
+            "scene_cuts": record.scene_cuts_json or [],
         }
         try:
             ForensicReportService.generate_pdf_report(analysis_dict, pdf_out)

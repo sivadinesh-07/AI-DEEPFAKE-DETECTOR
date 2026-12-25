@@ -16,7 +16,10 @@ class AudioWav2VecModel(nn.Module):
         self.feature_dim = 768
 
         if pretrained:
-            self.wav2vec = Wav2Vec2Model.from_pretrained(self.MODEL_ID)
+            try:
+                self.wav2vec = Wav2Vec2Model.from_pretrained(self.MODEL_ID, local_files_only=True)
+            except Exception:
+                self.wav2vec = Wav2Vec2Model.from_pretrained(self.MODEL_ID)
             # Freeze base feature extractor to preserve acoustic representations
             self.wav2vec.eval()
             for param in self.wav2vec.parameters():

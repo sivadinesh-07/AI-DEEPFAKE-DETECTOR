@@ -21,7 +21,9 @@ from backend.app.database.database import init_db
 from backend.app.api.routes_analysis import router as analysis_router
 from backend.app.api.routes_reports import router as reports_router
 from backend.app.api.routes_history import router as history_router
+from backend.app.api.routes_webcam import router as webcam_router
 from backend.app.services.job_queue import ForensicJobQueue
+from backend.app.services.webcam_service import WebcamSessionManager
 
 # Ensure required runtime folders exist
 ensure_directories()
@@ -43,6 +45,7 @@ async def lifespan(app: FastAPI):
     # Recover any jobs left pending or interrupted from a previous session
     jq.recover_orphaned_jobs()
     yield
+    WebcamSessionManager().shutdown_all()
     print("[Shutdown] Media Forensics server shutting down.")
 
 app = FastAPI(
@@ -70,6 +73,7 @@ app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 app.include_router(analysis_router)
 app.include_router(reports_router)
 app.include_router(history_router)
+app.include_router(webcam_router)
 
 @app.get("/api/v1/health")
 async def health_check():

@@ -24,7 +24,7 @@ class AnalysisRecord(Base):
     progress = Column(Integer, default=0)          # 0 - 100
     error_message = Column(Text, nullable=True)
 
-    prediction = Column(String(16), nullable=True) # REAL, FAKE
+    prediction = Column(String(32), nullable=True) # REAL, FAKE, INSUFFICIENT_EVIDENCE
     confidence = Column(Float, nullable=True)      # 0.0 - 1.0
     processing_time = Column(Float, nullable=True) # seconds
 
@@ -46,6 +46,9 @@ class AnalysisRecord(Base):
     timeline_json = Column(JSON, nullable=True)
     heatmaps_json = Column(JSON, nullable=True)
     frames_json = Column(JSON, nullable=True)
+    tracks_json = Column(JSON, nullable=True)
+    multi_face_json = Column(JSON, nullable=True)
+    scene_cuts_json = Column(JSON, nullable=True)
     report_pdf_path = Column(String(512), nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)

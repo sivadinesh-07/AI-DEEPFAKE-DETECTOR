@@ -52,13 +52,15 @@ class ForensicReportService:
             leading=13,
             textColor=colors.HexColor('#334155')
         )
+        pred = analysis_dict.get("prediction", "UNKNOWN")
+        badge_hex = '#dc2626' if pred == 'FAKE' else ('#d97706' if pred == 'INSUFFICIENT_EVIDENCE' else '#16a34a')
         badge_style = ParagraphStyle(
             'Badge',
             parent=styles['Normal'],
-            fontSize=16,
-            leading=20,
+            fontSize=15 if pred != 'INSUFFICIENT_EVIDENCE' else 12,
+            leading=19,
             alignment=1, # Centered
-            textColor=colors.HexColor('#dc2626') if analysis_dict.get('prediction') == 'FAKE' else colors.HexColor('#16a34a')
+            textColor=colors.HexColor(badge_hex)
         )
 
         elements = []
@@ -69,14 +71,14 @@ class ForensicReportService:
         elements.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor('#cbd5e1'), spaceAfter=14))
 
         # 2. Executive Summary Box
-        pred = analysis_dict.get("prediction", "UNKNOWN")
-        conf = analysis_dict.get("confidence", 0.0) * 100.0
+        conf = (analysis_dict.get("confidence") or 0.0) * 100.0
         anl_id = analysis_dict.get("id", "ANL-SAMPLE")
         meta = analysis_dict.get("metadata", {})
+        res_text = meta.get("resolution") or f"{meta.get('width', 0)}x{meta.get('height', 0)}"
 
         summary_data = [
             [
-                Paragraph(f"<b>Audit ID:</b> {anl_id}<br/><b>Filename:</b> {analysis_dict.get('filename', 'video.mp4')}<br/><b>Resolution:</b> {meta.get('width', 0)}x{meta.get('height', 0)} ({meta.get('fps', 0)} FPS)<br/><b>Duration:</b> {meta.get('duration', 0)} sec", normal_style),
+                Paragraph(f"<b>Audit ID:</b> {anl_id}<br/><b>Filename:</b> {analysis_dict.get('filename', 'video.mp4')}<br/><b>Resolution:</b> {res_text} ({meta.get('fps', 0)} FPS)<br/><b>Duration:</b> {meta.get('duration', 0)} sec", normal_style),
                 Paragraph(f"<b>FINAL FORENSIC VERDICT:</b><br/><br/><b>{pred}</b><br/>Confidence: {conf:.1f}%", badge_style)
             ]
         ]
@@ -154,7 +156,64 @@ class ForensicReportService:
         else:
             elements.append(Paragraph("No significant visual anomaly detected or heatmaps pending.", normal_style))
 
+        suspicious_frames = analysis_dict.get("suspicious_frames") or []
+        if suspicious_frames:
+            elements.append(Spacer(1, 8))
+            sf_rows = [["Frame #", "Timestamp", "Track", "Anomaly Score", "Status"]]
+            for sf in suspicious_frames[:10]:
+                sf_rows.append([
+                    str(sf.get("frame", "?")),
+                    f"{float(sf.get('timestamp') or 0.0):.2f}s",
+                    f"#{sf.get('track_id', 1)}",
+                    f"{float(sf.get('anomaly_score') or 0.0) * 100:.1f}%",
+                    str(sf.get("status", "Suspicious")),
+                ])
+            t_sf = Table(sf_rows, colWidths=[70, 90, 70, 120, 190])
+            t_sf.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#7f1d1d')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('PADDING', (0, 0), (-1, -1), 4),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#fff1f2')]),
+            ]))
+            elements.append(t_sf)
+
         elements.append(Spacer(1, 14))
+
+        # 4b. Multi-Face Track Summary (when multiple tracks or insufficient tracks exist)
+        tracks = analysis_dict.get("tracks") or []
+        if tracks:
+            elements.append(Paragraph("Tracked Face Breakdown (Session-Local Temporary Track IDs)", section_style))
+            track_rows = [["Track ID", "Span (s)", "Valid Frames", "Verdict", "Spatial / Temporal", "Notes"]]
+            for tr in tracks:
+                t_id = f"Track #{tr.get('track_id', '?')}"
+                span = f"{tr.get('start_timestamp', 0.0):.2f}-{tr.get('end_timestamp', 0.0):.2f}"
+                v_frames = str(tr.get("valid_frames", 0))
+                t_pred = tr.get("prediction", "INSUFFICIENT_EVIDENCE")
+                sp_v = tr.get("spatial", {}).get("score")
+                tm_v = tr.get("temporal", {}).get("score")
+                sp_str = f"{sp_v * 100:.1f}%" if sp_v is not None else "N/A"
+                tm_str = f"{tm_v * 100:.1f}%" if tm_v is not None else "N/A"
+                note = tr.get("insufficient_reason") or (f"Conf: {(tr.get('confidence') or 0)*100:.1f}%")
+                track_rows.append([t_id, span, v_frames, t_pred, f"{sp_str} / {tm_str}", note[:48]])
+
+            t_tracks = Table(track_rows, colWidths=[65, 70, 65, 110, 95, 135])
+            t_tracks.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1e293b')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+                ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e1')),
+                ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+            ]))
+            elements.append(t_tracks)
+            elements.append(Spacer(1, 6))
+            elements.append(Paragraph("<i>Note: Tracking IDs are temporary labels and may change after prolonged occlusion, frame exit, or scene cuts.</i>", normal_style))
+            elements.append(Spacer(1, 12))
 
         # 5. Conclusion & Timestamp
         elements.append(Paragraph("Investigative Conclusion", section_style))

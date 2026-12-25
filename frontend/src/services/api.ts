@@ -1,5 +1,14 @@
 import axios from 'axios';
-import type { AnalysisResult, JobStatus, HistoryResponse } from '../types/analysis';
+import type {
+  AnalysisResult,
+  HistoryResponse,
+  JobStatus,
+  LiveLatencyMode,
+  SingleFrameResult,
+  WebcamFrameResponse,
+  WebcamSessionSnapshot,
+  WebcamStartResponse,
+} from '../types/analysis';
 
 const rawEnvUrl = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 
@@ -68,7 +77,6 @@ apiClient.interceptors.response.use(
     return response;
   },
   (error) => {
-    // If request failed because the server is not reachable
     if (!error.response || [502, 503, 504].includes(error.response?.status) || error.code === 'ERR_NETWORK') {
       notifyStatus(false);
     }
@@ -76,20 +84,30 @@ apiClient.interceptors.response.use(
   }
 );
 
+export interface HealthCheckResponse {
+  online: boolean;
+  latencyMs?: number;
+  data?: {
+    status?: string;
+    service?: string;
+    version?: string;
+  };
+}
+
 export const api = {
   // Check backend health status
-  async checkHealth(): Promise<{ online: boolean; latencyMs?: number; data?: any }> {
+  async checkHealth(): Promise<HealthCheckResponse> {
     const start = performance.now();
     try {
       const response = await axios.get(`${API_BASE_URL}/health`, {
         timeout: 5000,
-        headers: { 'Cache-Control': 'no-cache' }
+        headers: { 'Cache-Control': 'no-cache' },
       });
       const latencyMs = Math.round(performance.now() - start);
       const isHealthy = response.status === 200 && response.data?.status === 'online';
       notifyStatus(isHealthy);
       return { online: isHealthy, latencyMs, data: response.data };
-    } catch (error) {
+    } catch {
       notifyStatus(false);
       return { online: false };
     }
@@ -143,5 +161,124 @@ export const api = {
   // Download PDF Report
   getReportUrl(analysisId: string): string {
     return `${API_BASE_URL}/analysis/${analysisId}/report`;
-  }
+  },
+
+  // Single-frame multi-face check
+  async analyzeSingleFrame(file: File): Promise<SingleFrameResult> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await apiClient.post('/analysis/single-frame', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+    return response.data;
+  },
+
+  // Live Webcam / Video Call Session Endpoints
+  async startWebcamSession(
+    forceReplace = false,
+    maxFaces = 6,
+    latencyMode: LiveLatencyMode = 'low_latency',
+    sourceType = 'webcam'
+  ): Promise<WebcamStartResponse> {
+    const response = await apiClient.post('/webcam/sessions', {
+      force_replace: forceReplace,
+      max_faces: maxFaces,
+      latency_mode: latencyMode,
+      source_type: sourceType,
+    });
+    return response.data;
+  },
+
+  async sendWebcamFrame(
+    sessionId: string,
+    frameBlob: Blob,
+    frameIdx: number,
+    timestampMs: number,
+    signal?: AbortSignal
+  ): Promise<WebcamFrameResponse> {
+    const formData = new FormData();
+    formData.append('frame', frameBlob, `frame_${frameIdx}.jpg`);
+    formData.append('frame_idx', String(frameIdx));
+    formData.append('timestamp_ms', String(timestampMs));
+
+    const res = await fetch(`${API_BASE_URL}/webcam/sessions/${encodeURIComponent(sessionId)}/frame`, {
+      method: 'POST',
+      body: formData,
+      signal,
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.detail) detail = String(errJson.detail);
+      } catch {
+        // ignore JSON parse error
+      }
+      const err = new Error(detail) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    notifyStatus(true);
+    return (await res.json()) as WebcamFrameResponse;
+  },
+
+  async sendWebcamFrameBinary(
+    sessionId: string,
+    frameBlob: Blob,
+    frameIdx: number,
+    timestampMs: number,
+    signal?: AbortSignal
+  ): Promise<WebcamFrameResponse> {
+    const url = `${API_BASE_URL}/webcam/sessions/${encodeURIComponent(sessionId)}/frame-bin?frame_idx=${encodeURIComponent(String(frameIdx))}&timestamp_ms=${encodeURIComponent(timestampMs.toFixed(2))}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+      },
+      body: frameBlob,
+      signal,
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.detail) detail = String(errJson.detail);
+      } catch {
+        // ignore JSON parse error
+      }
+      const err = new Error(detail) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+    notifyStatus(true);
+    return (await res.json()) as WebcamFrameResponse;
+  },
+
+  async getWebcamSession(sessionId: string): Promise<WebcamSessionSnapshot> {
+    const response = await apiClient.get(`/webcam/sessions/${encodeURIComponent(sessionId)}`);
+    return response.data;
+  },
+
+  async stopWebcamSession(sessionId: string): Promise<WebcamSessionSnapshot> {
+    const response = await apiClient.post(`/webcam/sessions/${encodeURIComponent(sessionId)}/stop`);
+    return response.data;
+  },
+
+  stopWebcamSessionKeepalive(sessionId: string): void {
+    try {
+      void fetch(`${API_BASE_URL}/webcam/sessions/${encodeURIComponent(sessionId)}/stop`, {
+        method: 'POST',
+        keepalive: true,
+      });
+    } catch {
+      // best-effort unload cleanup
+    }
+  },
+
+  async deleteWebcamSession(sessionId: string): Promise<{ message: string }> {
+    const response = await apiClient.delete(`/webcam/sessions/${encodeURIComponent(sessionId)}`);
+    return response.data;
+  },
 };

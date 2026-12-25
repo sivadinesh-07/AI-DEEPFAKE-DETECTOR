@@ -177,6 +177,9 @@ class ForensicJobQueue:
                 rec.timeline_json = results["timeline"]
                 rec.heatmaps_json = results["heatmaps"]
                 rec.frames_json = results.get("all_frames", [])
+                rec.tracks_json = results.get("tracks", [])
+                rec.multi_face_json = results.get("multi_face")
+                rec.scene_cuts_json = results.get("scene_cuts", [])
                 rec.report_pdf_path = pdf_out if os.path.exists(pdf_out) else None
                 rec.completed_at = datetime.utcnow()
 

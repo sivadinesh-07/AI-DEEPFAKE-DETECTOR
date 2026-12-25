@@ -13,6 +13,28 @@ from backend.app.services.job_queue import ForensicJobQueue
 
 router = APIRouter(prefix="/api/v1/analysis", tags=["Analysis"])
 
+
+def _normalize_suspicious_frames(frames: list, prediction: str | None) -> tuple[list, list]:
+    """Ensures FAKE analyses and FAKE tracks always surface their top suspicious keyframes."""
+    frame_list = [dict(f) for f in (frames or [])]
+    flagged = [f for f in frame_list if f.get("is_suspicious")]
+    if flagged:
+        return frame_list, flagged
+
+    if prediction == "FAKE" and frame_list:
+        top_indices = sorted(
+            range(len(frame_list)),
+            key=lambda i: (1 if frame_list[i].get("heatmap_url") else 0, float(frame_list[i].get("anomaly_score") or 0.0)),
+            reverse=True,
+        )[:3]
+        top_set = set(top_indices)
+        for i in top_set:
+            frame_list[i]["is_suspicious"] = True
+            frame_list[i]["status"] = "Suspicious"
+        return frame_list, [frame_list[i] for i in sorted(top_set)]
+
+    return frame_list, []
+
 from backend.app.utils.paths import UPLOADS_DIR
 UPLOAD_DIR = str(UPLOADS_DIR)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
@@ -104,6 +126,15 @@ async def get_analysis_result(analysis_id: str, db: Session = Depends(get_db)):
             "message": "Analysis is still processing. Please check status endpoint."
         }
 
+    top_frames, top_suspicious = _normalize_suspicious_frames(record.frames_json or [], record.prediction)
+    normalized_tracks = []
+    for tr in (record.tracks_json or []):
+        tr_copy = dict(tr)
+        tr_frames, tr_susp = _normalize_suspicious_frames(tr_copy.get("all_frames") or [], tr_copy.get("prediction"))
+        tr_copy["all_frames"] = tr_frames
+        tr_copy["suspicious_frames"] = tr_copy.get("suspicious_frames") or tr_susp
+        normalized_tracks.append(tr_copy)
+
     return {
         "analysis_id": record.id,
         "status": record.status,
@@ -138,12 +169,11 @@ async def get_analysis_result(analysis_id: str, db: Session = Depends(get_db)):
         },
         "timeline": record.timeline_json or [],
         "heatmaps": record.heatmaps_json or [],
-        "all_frames": record.frames_json or [],
-        "suspicious_frames": (
-            [f for f in (record.frames_json or []) if f.get("is_suspicious")]
-            if record.prediction == "REAL"
-            else ([f for f in (record.frames_json or []) if f.get("is_suspicious")] or (record.frames_json or [])[:3])
-        ),
+        "all_frames": top_frames,
+        "suspicious_frames": top_suspicious,
+        "tracks": normalized_tracks,
+        "multi_face": record.multi_face_json,
+        "scene_cuts": record.scene_cuts_json or [],
         "report_url": f"/api/v1/analysis/{record.id}/report"
     }
 

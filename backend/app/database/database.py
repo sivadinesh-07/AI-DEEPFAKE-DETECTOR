@@ -35,9 +35,15 @@ def init_db():
             from sqlalchemy import text
             result = conn.execute(text("PRAGMA table_info(analyses)"))
             existing_cols = {row[1] for row in result.fetchall()}
-            if "frames_json" not in existing_cols:
-                conn.execute(text("ALTER TABLE analyses ADD COLUMN frames_json JSON"))
-                conn.commit()
+            for col_name, col_type in [
+                ("frames_json", "JSON"),
+                ("tracks_json", "JSON"),
+                ("multi_face_json", "JSON"),
+                ("scene_cuts_json", "JSON"),
+            ]:
+                if col_name not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE analyses ADD COLUMN {col_name} {col_type}"))
+            conn.commit()
     except Exception as e:
         print(f"[Warning] DB column verification: {e}")
 

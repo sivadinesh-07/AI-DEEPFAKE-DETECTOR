@@ -1,37 +1,37 @@
 import React from 'react';
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Video, History, FileText, Settings, ShieldCheck } from 'lucide-react';
+import { LayoutDashboard, Video, History, FileText, Settings, Layers } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const navSections = [
     {
-      title: 'Forensic Operations',
+      title: 'Workspace',
       items: [
-        { to: '/', label: 'Command Dashboard', icon: LayoutDashboard },
-        { to: '/analyze', label: 'New Media Audit', icon: Video },
+        { to: '/', label: 'Overview', icon: LayoutDashboard },
+        { to: '/analyze', label: 'Inspect Media', icon: Video },
       ],
     },
     {
-      title: 'Evidence & Records',
+      title: 'Evidence',
       items: [
-        { to: '/history', label: 'Audit History', icon: History },
-        { to: '/reports', label: 'Forensic Dossiers', icon: FileText },
+        { to: '/history', label: 'Audit Ledger', icon: History },
+        { to: '/reports', label: 'PDF Dossiers', icon: FileText },
       ],
     },
     {
-      title: 'Infrastructure',
+      title: 'System',
       items: [
-        { to: '/settings', label: 'Engine & Models', icon: Settings },
+        { to: '/settings', label: 'Models & Health', icon: Settings },
       ],
     },
   ];
 
   return (
-    <aside className="w-64 bg-slate-950/70 backdrop-blur-2xl border-r border-slate-800/80 p-4 flex flex-col justify-between shrink-0 shadow-2xl z-20">
+    <aside className="hidden md:flex w-60 bg-[#0b0b0e] border-r border-white/[0.07] p-4 flex-col justify-between shrink-0 z-20">
       <div className="space-y-6">
         {navSections.map((section, sIdx) => (
-          <div key={sIdx} className="space-y-1.5">
-            <div className="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-400 font-mono">
+          <div key={sIdx} className="space-y-1">
+            <div className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-widest text-zinc-500 font-mono">
               {section.title}
             </div>
             {section.items.map((item) => {
@@ -41,21 +41,20 @@ export const Sidebar: React.FC = () => {
                   key={item.to}
                   to={item.to}
                   className={({ isActive }) =>
-                    `group relative flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold tracking-wide transition-all border ${
+                    `group flex items-center space-x-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors border ${
                       isActive
-                        ? 'bg-gradient-to-r from-cyan-500/15 via-cyan-500/5 to-transparent text-cyan-300 border-cyan-500/30 shadow-[0_0_20px_rgba(0,240,255,0.06)]'
-                        : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 hover:border-slate-800'
+                        ? 'bg-white/[0.08] text-white border-white/[0.1] shadow-xs'
+                        : 'border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
                     }`
                   }
                 >
                   {({ isActive }) => (
                     <>
-                      {isActive && (
-                        <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-5 bg-gradient-to-b from-cyan-400 to-indigo-500 rounded-r-full shadow-[0_0_8px_rgba(0,240,255,0.8)]" />
-                      )}
-                      <Icon className={`w-4 h-4 transition-transform group-hover:scale-110 ${
-                        isActive ? 'text-cyan-400' : 'text-slate-400 group-hover:text-slate-300'
-                      }`} />
+                      <Icon
+                        className={`w-4 h-4 transition-colors ${
+                          isActive ? 'text-sky-400' : 'text-zinc-500 group-hover:text-zinc-300'
+                        }`}
+                      />
                       <span className="truncate">{item.label}</span>
                     </>
                   )}
@@ -66,25 +65,23 @@ export const Sidebar: React.FC = () => {
         ))}
       </div>
 
-      {/* Multimodal Telemetry Status Card */}
-      <div className="bg-gradient-to-b from-slate-900/90 to-slate-950/90 border border-slate-800/90 p-4 rounded-2xl text-xs space-y-2.5 shadow-xl relative overflow-hidden group">
-        <div className="absolute top-0 right-0 w-24 h-24 bg-cyan-500/5 rounded-full blur-2xl pointer-events-none" />
-        
-        <div className="flex items-center space-x-2 text-cyan-400 font-semibold text-xs">
-          <ShieldCheck className="w-4 h-4 text-cyan-400 shrink-0" />
-          <span className="text-slate-200 font-mono tracking-tight text-[11px] font-bold">MULTIMODAL FUSION</span>
+      {/* Minimalist Pipeline Spec Footer */}
+      <div className="bg-white/[0.025] border border-white/[0.07] p-3.5 rounded-xl text-xs space-y-2.5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <Layers className="w-3.5 h-3.5 text-sky-400" />
+            <span className="text-zinc-200 font-semibold text-xs">Forensic Stack</span>
+          </div>
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
         </div>
-        
-        <p className="text-[10px] leading-relaxed text-slate-400 font-mono">
-          Spatial FFT • Bi-LSTM Jitter • Wav2Vec Audio • 468 MediaPipe
+
+        <p className="text-[11px] leading-relaxed text-zinc-400">
+          EfficientNet-B4, 2D-FFT, Bi-LSTM, Wav2Vec 2.0 &amp; 468-pt Mesh
         </p>
 
-        <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[10px] font-mono text-slate-400">
-          <span className="flex items-center space-x-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Weights Verified</span>
-          </span>
-          <span className="text-cyan-400/80 font-bold">5 Models</span>
+        <div className="pt-2 border-t border-white/[0.07] flex items-center justify-between text-[10px] font-mono text-zinc-400">
+          <span>Active Streams</span>
+          <span className="text-zinc-200 font-semibold">5 Modalities</span>
         </div>
       </div>
     </aside>
